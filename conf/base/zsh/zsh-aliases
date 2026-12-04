@@ -48,6 +48,19 @@ compdef _directories md
 
 cdr() { cd -- "$(git rev-parse --show-toplevel)" }
 
+# pass-new <category>/<host>: complete the store's folders (the host part is
+# new, so there's nothing to complete there). -F hides .git and friends,
+# which GLOB_DOTS would otherwise offer.
+_pass-new() {
+    local -a hidden=('.*')
+    _arguments -s \
+        '-c[copy password to clipboard]' \
+        '-u[username]:username:' \
+        '1:entry:_files -W "${PASSWORD_STORE_DIR:-$HOME/.password-store}" -/ -F hidden' \
+        '2:length:(16 24 32 40)'
+}
+compdef _pass-new pass-new
+
 e64() { [[ $# == 1 ]] && base64 -w0 <<<"$1" || base64 -w0 }
 d64() { [[ $# == 1 ]] && base64 --decode <<<"$1" || base64 --decode }
 
