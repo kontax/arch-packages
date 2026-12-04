@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# pass-new [-c] [-u username] <category>/<host> [length]
+#
+# `pass generate` + `pass edit` in one go: generates a password the same way
+# pass does (PASSWORD_STORE_CHARACTER_SET from /dev/urandom) and writes the
+# whole entry in the usual template:
+#
+#   <password>
+#   ---
+#   <category> / <host>
+#   username: <username>
+#   password: <password>
+#   url: https://<host>
+#
+# Single `pass insert -m`, so it's one commit (and one post-commit push)
+# rather than generate's commit followed by edit's.
+#   -c  copy the password to the clipboard (pass show -c) instead of printing it
+#   -u  username; prompted for if not given (empty is fine)
+# length defaults to 16.
+set -euo pipefail
+
+usage() { echo "usage: pass-new [-c] [-u username] <category>/<host> [length]" >&2; exit 1; }
+
+clip=0
+username=
+username_set=0
+while getopts cu: opt; do
+    case $opt in
+        c) clip=1 ;;
+        u) username=$OPTARG; username_set=1 ;;
+        *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ $# -ge 1 ] && [ $# -le 2 ] || usage
+
+name=${1%/}
+length=${2:-16}
+[[ $name == */* ]] || { echo "pass-new: expected <category>/<host>, got '$name'" >&2; exit 1; }
+[[ $length =~ ^[1-9][0-9]*$ ]] || { echo "pass-new: length must be a positive number" >&2; exit 1; }
+
+category=${name%/*}
+host=${name##*/}
+
+prefix=${PASSWORD_STORE_DIR:-$HOME/.password-store}
+# Checked here rather than left to pass: insert's own overwrite prompt reads
+# from stdin, which is the piped entry below.
+if [ -e "$prefix/$name.gpg" ]; then
+    echo "pass-new: $name already exists (use pass edit)" >&2
+    exit 1
+fi
+
+if [ $username_set -eq 0 ]; then
+    read -r -p "username for $host: " username
+fi
+
+charset=${PASSWORD_STORE_CHARACTER_SET:-'[:punct:][:alnum:]'}
+password=
+# Same approach as pass generate; the read can come up short, so loop.
+while [ ${#password} -lt "$length" ]; do
+    # || true: head closing the pipe SIGPIPEs tr, which pipefail would count.
+    password+=$(LC_ALL=C tr -dc "$charset" </dev/urandom | head -c "$length" || true)
+done
+password=${password:0:length}
+
+printf '%s\n---\n%s / %s\nusername: %s\npassword: %s\nurl: https://%s\n' \
+    "$password" "$category" "$host" "$username" "$password" "$host" |
+    pass insert -m "$name" >/dev/null
+
+if [ $clip -eq 1 ]; then
+    pass show -c "$name"
+else
+    echo "$password"
+fi
