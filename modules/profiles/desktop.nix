@@ -219,7 +219,11 @@ in
     # calls pactl directly and had no provider for it at all - confirmed on
     # real hardware, "command not found" on every volume/brightness-row key.
     pulseaudio
-    vimiv-qt # was vimiv
+    # was vimiv. nixpkgs' new pythonMetadataCheckPhase fails on it ("No
+    # package metadata was found for vimiv-qt": the pname doesn't match the
+    # project name it installs as). The build itself is fine, so skip just
+    # that check; drop this override once nixpkgs fixes the package.
+    (vimiv-qt.overridePythonAttrs { dontCheckPythonMetadata = true; })
     feh
     imagemagick
     wf-recorder
