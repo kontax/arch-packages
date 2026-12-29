@@ -173,18 +173,50 @@ in
     # rofi-bluetooth), so it gets the same reliable focus every other rofi
     # menu already has.
     #
-    # rofi is overridden with a shim that holds the prompt back while
-    # swaylock is running: a pinentry fired during lock (background ssh/git
-    # via the gpg-agent SSH socket) otherwise opens rofi's exclusive-keyboard
-    # overlay over the lock screen and takes its input. The shim sits in
-    # front of rofi only, so pinentry itself still starts and answers
-    # gpg-agent straight away; the prompt just appears after unlock.
+    # rofi is overridden with a shim that keeps the prompt off the lock
+    # screen: rofi's exclusive-keyboard overlay otherwise sits over swaylock
+    # and takes its input, so the unlock password goes in as the PIN (and
+    # burns a card retry). Two cases:
+    #  - prompt fired while locked (background ssh/git via the gpg-agent SSH
+    #    socket): hold it back until swaylock exits.
+    #  - prompt already open when the lock starts (idle timeout during a long
+    #    rebuild, then the commit's signing prompt): kill rofi and re-show it
+    #    after unlock. pinentry-rofi runs rofi once per question with
+    #    either `-input /dev/null` (PIN) or the buttons piped on stdin
+    #    (confirm), so stdin is buffered for replay - but never read when
+    #    -input is given, as it is then pinentry's own Assuan stream.
+    # The shim sits in front of rofi only, so pinentry itself still starts
+    # and answers gpg-agent straight away.
     pinentryPackage = pkgs.pinentry-rofi.override {
       rofi = pkgs.writeShellScriptBin "rofi" ''
-        while ${pkgs.procps}/bin/pgrep -x -u "$(${pkgs.coreutils}/bin/id -u)" swaylock >/dev/null; do
-          ${pkgs.coreutils}/bin/sleep 1
+        PATH=${lib.makeBinPath [ pkgs.procps pkgs.coreutils ]}
+        uid=$(id -u)
+        locked() { pgrep -x -u "$uid" swaylock >/dev/null; }
+
+        input=/dev/null
+        case " $* " in
+          *" -input "*) ;;
+          *) input=$(mktemp); trap 'rm -f "$input"' EXIT; cat >"$input" ;;
+        esac
+
+        while :; do
+          while locked; do sleep 1; done
+          ${pkgs.rofi}/bin/rofi "$@" <"$input" &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            if locked; then
+              kill -KILL "$pid" 2>/dev/null
+              wait "$pid"; st=$?
+              # 137 = we killed it: ask again after unlock. Anything else
+              # means rofi had already finished on its own; pass that on.
+              [ "$st" -eq 137 ] && continue 2
+              exit "$st"
+            fi
+            sleep 0.2
+          done
+          wait "$pid"
+          exit $?
         done
-        exec ${pkgs.rofi}/bin/rofi "$@"
       '';
     };
   };
